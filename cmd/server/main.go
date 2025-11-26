@@ -1,69 +1,52 @@
 package main
 
 import (
-	"context"
 	"log"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
-	"github.com/meiking/tidb-elaticsearch-service/pkg/config"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/repository"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/router"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/service/impl"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/tidb"
+	"github.com/gorilla/mux"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/config"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/handler"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/middleware"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/repository"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/service/impl"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/utils"
 )
 
 func main() {
-	// Load the application configuration
+	// 1. Load configuration
 	cfg := config.Load()
+	log.Printf("Configuration loaded successfully")
 
-	// Create a TiDB client instance
-	tidbClient, err := tidb.NewClient(&cfg.TiDB)
-	if err != nil {
-		log.Fatalf("Failed to create TiDB client: %v", err)
+	// 2. Initialize utility (loads cache salt)
+	utils.InitUtils(cfg)
+	log.Printf("Utility initialized successfully (cache salt configured)")
+
+	// 3. Initialize TiDB client cache
+	repository.InitTiDBCache(cfg)
+	log.Printf("TiDB cache initialized successfully")
+
+	// 4. Initialize services and handlers
+	searchService := impl.NewSearchService(cfg)
+	searchHandler := handler.NewSearchHandler(searchService)
+
+	countService := impl.NewCountService(cfg)
+	countHandler := handler.NewCountHandler(countService)
+
+	// 5. Configure router and apply middleware
+	r := mux.NewRouter()
+
+	// Apply unified middleware to ALL routes (order matters: middleware runs first)
+	r.Use(middleware.UnifiedMiddleware())
+
+	// Register routes (will be wrapped by middleware)
+	r.Handle("/{index}/_search", searchHandler).Methods("POST", "GET", "OPTIONS") // Add OPTIONS for CORS preflight
+	r.Handle("/{index}/_count", countHandler).Methods("POST", "GET", "OPTIONS")
+
+	// 6. Start HTTP server
+	log.Printf("Server starting on port %s", cfg.HTTP.Port)
+	log.Printf("Middleware enabled: request logging, metrics, header setting, panic recovery")
+	if err := http.ListenAndServe(cfg.HTTP.Port, r); err != nil {
+		log.Fatalf("Server failed to start: %v", err)
 	}
-	defer tidbClient.Close()
-	log.Println("Successfully connected to TiDB")
-
-	// Create a repository instance
-	repo := repository.NewTiDBRepository(tidbClient)
-
-	// Create service instances
-	searchService := impl.NewSearchService(repo)
-	countService := impl.NewCountService(repo)
-
-	// Create a router with registered routes
-	r := router.NewRouter(searchService, countService)
-
-	// Create an HTTP server
-	srv := &http.Server{
-		Addr:    cfg.HTTP.Port,
-		Handler: r,
-	}
-
-	// Start the HTTP server in a separate goroutine
-	go func() {
-		log.Printf("Server started on port %s", cfg.HTTP.Port)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Failed to start server: %v", err)
-		}
-	}()
-
-	// Set up a signal channel to listen for interrupt signals
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	log.Println("Shutting down the server...")
-
-	// Create a context with a timeout for graceful shutdown
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("Server forced to shutdown: %v", err)
-	}
-
-	log.Println("Server exited gracefully")
 }

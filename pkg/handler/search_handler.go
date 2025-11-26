@@ -2,95 +2,80 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/es"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/service"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/middleware"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/repository"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/service"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/utils"
 )
 
-// SearchHandler handles HTTP requests for search operations
+// SearchHandler handles search requests
 type SearchHandler struct {
 	searchService service.SearchService
 }
 
-// NewSearchHandler creates a new instance of SearchHandler
+// NewSearchHandler creates a new SearchHandler instance
 func NewSearchHandler(searchService service.SearchService) *SearchHandler {
-	return &SearchHandler{
-		searchService: searchService,
-	}
+	return &SearchHandler{searchService: searchService}
 }
 
-// ServeHTTP processes the HTTP request and sends the response
+// ServeHTTP processes the search request
 func (h *SearchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	traceID := middleware.GetTraceID(r.Context())
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 
-	queryParams := r.URL.Query()
-	var urlFrom, urlSize int
-	var err error
-
-	// Parse "from" from URL (default: 0 if not provided or invalid)
-	if fromStr := queryParams.Get("from"); fromStr != "" {
-		urlFrom, err = strconv.Atoi(fromStr)
-		if err != nil {
-			http.Error(w, `{"error": "invalid 'from' parameter: must be an integer"}`, http.StatusBadRequest)
-			return
-		}
+	username, password, err := utils.ParseBasicAuth(r)
+	if err != nil {
+		log.Printf("[TRACE-ID: %s] Authentication failed | Error: %v", traceID, err)
+		w.Header().Set("WWW-Authenticate", `Basic realm="TiDB Search Authentication"`)
+		http.Error(w, fmt.Sprintf(`{"error": "authentication failed: %s"}`, err.Error()), http.StatusUnauthorized)
+		return
 	}
 
-	// Parse "size" from URL (default: 10 if not provided or invalid)
-	if sizeStr := queryParams.Get("size"); sizeStr != "" {
-		urlSize, err = strconv.Atoi(sizeStr)
-		if err != nil {
-			http.Error(w, `{"error": "invalid 'size' parameter: must be an integer"}`, http.StatusBadRequest)
-			return
-		}
-	}
-
+	// 2. Parse request body (get ProjectRouting/dbname and query)
 	var req es.SearchRequest
-	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			log.Printf("Invalid request body: %v", err)
-			http.Error(w, `{"error": "invalid request body (JSON parsing failed)"}`, http.StatusBadRequest)
-			return
-		}
-	}
-
-	from := max(urlFrom, req.From)
-	size := max(urlSize, req.Size, 10)
-
-	if from < 0 {
-		http.Error(w, `{"error": "'from' parameter must be non-negative"}`, http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		log.Printf("[TRACE-ID: %s] Invalid request body | Error: %v", traceID, err)
+		http.Error(w, `{"error": "invalid request body: failed to parse JSON"}`, http.StatusBadRequest)
 		return
 	}
-	if size < 0 || size > 1000 { // Limit size to prevent excessive results
-		http.Error(w, `{"error": "'size' parameter must be between 0 and 1000"}`, http.StatusBadRequest)
+	defer r.Body.Close()
+	log.Printf("[TRACE-ID: %s] Search Request with url: %v, headers: %v, body: %s", traceID, r.RequestURI, r.Header, &req)
+
+	// 3. Extract dbname from ProjectRouting (required)
+	dbname := r.URL.Query().Get("project_routing")
+	if dbname == "" {
+		log.Printf("[TRACE-ID: %s] Bad request | %v", traceID, err)
+		http.Error(w, `{"error": "missing required field: project_routing (dbname)"}`, http.StatusBadRequest)
 		return
 	}
 
-	req.From = from
-	req.Size = size
+	// 4. Get TiDB client from cache (key: username+password+dbname)
+	db, err := repository.TiDBCache.GetClient(username, password, dbname)
+	if err != nil {
+		log.Printf("[TRACE-ID: %s] Failed to get TiDB client | Error: %v", traceID, err)
+		http.Error(w, `{"error": "failed to connect to TiDB: `+err.Error()+`"}`, http.StatusInternalServerError)
+		return
+	}
 
-	start := time.Now()
+	// 5. Extract index (table name) from URL path
 	index := mux.Vars(r)["index"]
-	response, err := h.searchService.Search(index, req)
+
+	// 6. Execute search via service layer
+	response, err := h.searchService.Search(r.Context(), db, index, req)
 	if err != nil {
 		log.Printf("Search service error: %v", err)
 		http.Error(w, `{"error": "failed to process search request"}`, http.StatusInternalServerError)
 		return
 	}
-	response.Took = int(time.Since(start).Milliseconds())
-	response.TimedOut = false
-	response.Shards = es.ShardsInfo{
-		Total:      1,
-		Successful: 1,
-		Skipped:    0,
-		Failed:     0,
-	}
 
+	// 7. Return response
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		log.Printf("Error encoding response: %v", err)
 		http.Error(w, `{"error": "failed to send response"}`, http.StatusInternalServerError)

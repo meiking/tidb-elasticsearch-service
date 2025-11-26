@@ -1,15 +1,21 @@
 package converter
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"time"
 
-	"github.com/meiking/tidb-elaticsearch-service/pkg/es"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/middleware"
 )
 
 // ConvertSearchToSQL converts an Elasticsearch search request to TiDB SQL
-func ConvertSearchToSQL(index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+func ConvertSearchToSQL(ctx context.Context, index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+	traceID := middleware.GetTraceID(ctx)
 	sql = fmt.Sprintf("SELECT * FROM `%s`", index)
 	var whereClause string
 
@@ -33,12 +39,14 @@ func ConvertSearchToSQL(index string, req es.SearchRequest) (sql string, args []
 	}
 
 	sql += buildLimitOffsetClause(req.From, req.Size)
+	log.Printf("[TRACE-ID: %s] Successfully generated search SQL | Data SQL: %s | Args: %v", traceID, sql, args)
 
 	return sql, args, nil
 }
 
 // ConvertCountToSQL converts an Elasticsearch count request to TiDB SQL
-func ConvertCountToSQL(index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+func ConvertCountToSQL(ctx context.Context, index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+	traceID := middleware.GetTraceID(ctx)
 	sql = fmt.Sprintf("SELECT COUNT(*) FROM `%s`", index)
 	var whereClause string
 
@@ -52,6 +60,7 @@ func ConvertCountToSQL(index string, req es.SearchRequest) (sql string, args []i
 	if whereClause != "" {
 		sql += " WHERE " + whereClause
 	}
+	log.Printf("[TRACE-ID: %s] Successfully generated count SQL | SQL: %s | Args: %v", traceID, sql, args)
 
 	return sql, args, nil
 }
@@ -320,4 +329,103 @@ func sanitizeFieldName(field string) string {
 		}
 		return r
 	}, field)
+}
+
+// ConvertRowsToSearchResponse converts sql.Rows to ES-style SearchResponse
+// totalCount: Total hits (from COUNT SQL execution)
+// took: Time elapsed in milliseconds (from service layer)
+func ConvertRowsToSearchResponse(ctx context.Context, rows *sql.Rows, totalCount int64, took int) (*es.SearchResponse, error) {
+	traceID := middleware.GetTraceID(ctx)
+
+	defer rows.Close()
+
+	// Get column names from rows
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, errors.Join(errors.New("failed to get column names from rows"), err)
+	}
+
+	// Prepare hit list
+	var hits []es.Hit
+
+	// Create a slice to hold values for each row (interface{} for dynamic types)
+	values := make([]interface{}, len(columns))
+	valuePtrs := make([]interface{}, len(columns))
+	for i := range values {
+		valuePtrs[i] = &values[i]
+	}
+
+	// Iterate over rows
+	for rows.Next() {
+		// Scan row values into valuePtrs
+		if err := rows.Scan(valuePtrs...); err != nil {
+			return nil, errors.Join(errors.New("failed to scan row data"), err)
+		}
+
+		// Map column names to values
+		source := make(map[string]interface{})
+		for i, col := range columns {
+			val := values[i]
+			// Handle NULL values (convert sql.Null* types to native types)
+			source[col] = normalizeSQLValue(val)
+		}
+
+		// Add to hits
+		hits = append(hits, es.Hit{Source: source})
+	}
+
+	// Check for row iteration errors
+	if err := rows.Err(); err != nil {
+		return nil, errors.Join(errors.New("error iterating over rows"), err)
+	}
+
+	// Build final response
+	response := &es.SearchResponse{
+		Took: took,
+		Hits: es.HitsWrapper{
+			Total: es.TotalHits{
+				Value:    totalCount,
+				Relation: "eq", // "eq" means "equal to" (ES-compatible)
+			},
+			Hits: hits,
+		},
+	}
+
+	log.Printf("[TRACE-ID: %s] Successfully converted %d rows to response hits", traceID, len(hits))
+
+	return response, nil
+}
+
+// normalizeSQLValue converts sql.Null* types to native Go types (handles NULL)
+func normalizeSQLValue(val interface{}) interface{} {
+	switch v := val.(type) {
+	case *sql.NullString:
+		if v.Valid {
+			return v.String
+		}
+		return nil
+	case *sql.NullInt64:
+		if v.Valid {
+			return v.Int64
+		}
+		return nil
+	case *sql.NullFloat64:
+		if v.Valid {
+			return v.Float64
+		}
+		return nil
+	case *sql.NullBool:
+		if v.Valid {
+			return v.Bool
+		}
+		return nil
+	case *sql.NullTime:
+		if v.Valid {
+			return v.Time.Format(time.RFC3339) // Standardize time format (ES-compatible)
+		}
+		return nil
+	default:
+		// For native types (string, int64, float64, etc.), return as-is
+		return val
+	}
 }
