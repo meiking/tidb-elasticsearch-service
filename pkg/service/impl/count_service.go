@@ -1,43 +1,43 @@
 package impl
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 
-	"github.com/meiking/tidb-elaticsearch-service/pkg/es"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/repository"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/service"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/service/converter"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/config"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/service"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/service/converter"
 )
 
-// CountServiceImpl is an implementation of the CountService interface
+// CountServiceImpl implements the CountService interface
 type CountServiceImpl struct {
-	repo repository.Repository
+	allowedFields map[string][]string // Field whitelist (table -> allowed columns)
 }
 
-// NewCountService creates a new instance of CountServiceImpl
-func NewCountService(repo repository.Repository) service.CountService {
-	return &CountServiceImpl{
-		repo: repo,
-	}
+// NewCountService creates a new CountServiceImpl instance
+func NewCountService(cfg *config.Config) service.CountService {
+	// Initialize field whitelist (load from config for production use)
+	allowedFields := make(map[string][]string)
+	// Example: allowedFields["transaction_data"] = []string{"ts", "platform", "token0_address", "no_anchor", ...}
+	return &CountServiceImpl{allowedFields: allowedFields}
 }
 
-// Count performs a count operation based on the given request
-func (s *CountServiceImpl) Count(index string, req es.SearchRequest) (*es.CountResponse, error) {
-	if index == "" {
-		return nil, errors.New("index (TiDB table name) cannot be empty")
-	}
-
-	sql, args, err := converter.ConvertCountToSQL(index, req)
+// Count executes the count query and returns the number of matching documents
+func (s *CountServiceImpl) Count(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (int64, error) {
+	// Convert ES-style count query to TiDB SQL (SELECT COUNT(*))
+	sqlStr, args, err := converter.ConvertCountToSQL(ctx, index, req)
 	if err != nil {
-		return nil, errors.Join(errors.New("conversion from Elasticsearch request to SQL failed"), err)
+		return 0, errors.Join(errors.New("failed to convert count query to SQL"), err)
 	}
 
-	count, err := s.repo.Count(sql, args...)
+	// Execute SQL count query
+	var count int64
+	err = db.QueryRow(sqlStr, args...).Scan(&count)
 	if err != nil {
-		return nil, errors.Join(errors.New("execution of count query failed"), err)
+		return 0, errors.Join(errors.New("failed to execute count SQL query"), err)
 	}
 
-	return &es.CountResponse{
-		Count: int(count),
-	}, nil
+	return count, nil
 }

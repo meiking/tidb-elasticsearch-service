@@ -4,47 +4,79 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/es"
-	"github.com/meiking/tidb-elaticsearch-service/pkg/service"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/repository"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/service"
 )
 
-// CountHandler handles HTTP requests for count operations
+// CountHandler handles count requests
 type CountHandler struct {
 	countService service.CountService
 }
 
-// NewCountHandler creates a new instance of CountHandler
+// NewCountHandler creates a new CountHandler instance
 func NewCountHandler(countService service.CountService) *CountHandler {
-	return &CountHandler{
-		countService: countService,
-	}
+	return &CountHandler{countService: countService}
 }
 
-// ServeHTTP processes the HTTP request and sends the response
+// ServeHTTP processes the count request
 func (h *CountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 
-	vars := mux.Vars(r)
-	index := vars["index"]
-
+	// 1. Parse request body
 	var req es.SearchRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		log.Printf("Invalid request body: %v", err)
-		http.Error(w, `{"error": "Invalid request body (JSON parsing failed)"}`, http.StatusBadRequest)
+		http.Error(w, `{"error": "invalid request body: failed to parse JSON"}`, http.StatusBadRequest)
+		return
+	}
+	defer r.Body.Close()
+
+	// 2. Extract required credentials and dbname from request body
+	username := req.Username
+	password := req.Password
+	dbname := req.ProjectRouting
+
+	// 3. Validate required fields
+	if username == "" || password == "" || dbname == "" {
+		http.Error(w, `{"error": "missing required fields: username, password, or project_routing (dbname)"}`, http.StatusBadRequest)
 		return
 	}
 
-	response, err := h.countService.Count(index, req)
+	// 4. Get TiDB client from cache (or create new)
+	db, err := repository.TiDBCache.GetClient(username, password, dbname)
+	if err != nil {
+		log.Printf("TiDB client error: %v", err)
+		http.Error(w, `{"error": "failed to connect to TiDB: `+err.Error()+`"}`, http.StatusInternalServerError)
+		return
+	}
+
+	// 5. Extract index (table name) from URL path
+	index := mux.Vars(r)["index"]
+
+	// 6. Record start time for "took" metric
+	startTime := time.Now()
+
+	// 7. Execute count via service layer
+	count, err := h.countService.Count(r.Context(), db, index, req)
 	if err != nil {
 		log.Printf("Count service error: %v", err)
-		http.Error(w, `{"error": "Failed to process the count request"}`, http.StatusInternalServerError)
+		http.Error(w, `{"error": "failed to process count request"}`, http.StatusInternalServerError)
 		return
 	}
 
+	// 8. Prepare response with "took" time (milliseconds)
+	response := es.CountResponse{
+		Count: count,
+		Took:  int(time.Since(startTime).Milliseconds()),
+	}
+
+	// 9. Return response
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		log.Printf("Error encoding response: %v", err)
-		http.Error(w, `{"error": "Failed to send the response"}`, http.StatusInternalServerError)
+		log.Printf("Error encoding count response: %v", err)
+		http.Error(w, `{"error": "failed to send count response"}`, http.StatusInternalServerError)
 	}
 }

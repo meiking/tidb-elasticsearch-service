@@ -2,47 +2,167 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
+	"log"
+
+	"github.com/elastic/go-elasticsearch/v9"
+	"github.com/elastic/go-elasticsearch/v9/esapi"
 )
 
 func main() {
-	// Example: Count request
-	countURL := "http://localhost:8080/my_table/_count"
-	countBody := `{"query": {"match": {"title": "golang"}}}`
+	// 1. 配置 Elasticsearch 客户端
+	cfg := elasticsearch.Config{
+		Addresses: []string{
+			"http://localhost:8080",
+		},
+		Username: "abc.root",
+		Password: "xxxx",
+	}
 
-	resp, err := http.Post(countURL, "application/json", bytes.NewBufferString(countBody))
+	// 创建客户端
+	es, err := elasticsearch.NewClient(cfg)
 	if err != nil {
-		fmt.Printf("Failed to send count request: %v\n", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	var countResponse map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&countResponse); err != nil {
-		fmt.Printf("Failed to decode count response: %v\n", err)
-		return
+		log.Fatalf("Error creating the client: %s", err)
 	}
 
-	fmt.Printf("Count Response: %+v\n", countResponse)
+	// 定义要查询的索引名称
+	tableName := "transaction_data"
+	dbName := "test"
 
-	// Example: Search request
-	searchURL := "http://localhost:8080/my_table/_search"
-	searchBody := `{"query": {"term": {"author": "meiking"}}, "from": 0, "size": 5}`
+	// 2. 定义你的搜索查询
+	searchQuery := map[string]interface{}{
+		"query": map[string]interface{}{
+			"bool": map[string]interface{}{
+				"filter": []map[string]interface{}{
+					{
+						"bool": map[string]interface{}{
+							"should": []map[string]interface{}{
+								{
+									"term": map[string]interface{}{
+										"token0_address": "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN",
+									},
+								},
+								{
+									"term": map[string]interface{}{
+										"token1_address": "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN",
+									},
+								},
+							},
+						},
+					},
+					{
+						"term": map[string]interface{}{
+							"platform": 16,
+						},
+					},
+					{
+						"term": map[string]interface{}{
+							"no_anchor": false,
+						},
+					},
+					{
+						"range": map[string]interface{}{
+							"ts": map[string]interface{}{
+								"gte": "2025-10-01 00:00:00",
+								"lte": "2025-12-01 00:00:00",
+							},
+						},
+					},
+					{
+						"bool": map[string]interface{}{
+							"should": []map[string]interface{}{
+								{
+									"term": map[string]interface{}{
+										"maker": "Ha2VnPUzZe6MpBx9TPT5NLRRtXD6gBFmXjrrZBtKuZKz",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		"sort": []map[string]interface{}{
+			{
+				"ts": map[string]interface{}{
+					"order": "desc",
+				},
+			},
+		},
+		"from": 0,
+		"size": 10,
+	}
 
-	resp, err = http.Post(searchURL, "application/json", bytes.NewBufferString(searchBody))
+	// 将查询条件编码为 JSON
+	queryJSON, err := json.Marshal(searchQuery)
 	if err != nil {
-		fmt.Printf("Failed to send search request: %v\n", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	var searchResponse map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&searchResponse); err != nil {
-		fmt.Printf("Failed to decode search response: %v\n", err)
-		return
+		log.Fatalf("Error marshaling query to JSON: %s", err)
 	}
 
-	fmt.Printf("Search Response: %+v\n", searchResponse)
+	fmt.Println("--------------------------------------------------")
+	fmt.Println("Executing the following search query:")
+	fmt.Println(string(queryJSON))
+	fmt.Println("--------------------------------------------------")
+
+	// 3. 执行搜索请求
+	searchReq := esapi.SearchRequest{
+		Index:          []string{tableName}, // 指定要查询的索引
+		Body:           bytes.NewReader(queryJSON),
+		ProjectRouting: dbName,
+	}
+
+	// 发送请求
+	resp, err := searchReq.Do(context.Background(), es)
+	if err != nil {
+		log.Fatalf("Error getting search response: %s", err)
+	}
+	defer resp.Body.Close() // 确保响应体被关闭
+
+	// 检查响应是否有错误
+	if resp.IsError() {
+		var e map[string]interface{}
+		if err := json.NewDecoder(resp.Body).Decode(&e); err != nil {
+			log.Fatalf("Error parsing the error response body: %s", err)
+		} else {
+			// 打印详细的错误信息
+			log.Fatalf("Search request failed: %s", resp.String())
+		}
+	}
+
+	// 4. 解析并打印搜索结果
+	var result map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		log.Fatalf("Error parsing the search response body: %s", err)
+	}
+
+	// 打印格式化后的完整响应体
+	fmt.Println("Received search response:")
+	prettyJSON, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		log.Fatalf("Error marshaling response to pretty JSON: %s", err)
+	}
+	fmt.Println(string(prettyJSON))
+
+	// 5. (可选) 提取并打印关键信息
+	fmt.Println("\n--------------------------------------------------")
+	// 提取总命中数
+	totalHits := result["hits"].(map[string]interface{})["total"].(map[string]interface{})["value"].(float64)
+	fmt.Printf("Total matching documents found: %d\n", int(totalHits))
+
+	// 遍历并打印每个命中的文档
+	fmt.Println("Detailed hits:")
+	for i, hit := range result["hits"].(map[string]interface{})["hits"].([]interface{}) {
+		hitMap := hit.(map[string]interface{})
+		source := hitMap["_source"].(map[string]interface{})
+
+		fmt.Printf("\nHit %d:", i+1)
+		fmt.Printf("\n  Document ID: %s", hitMap["_id"])
+		fmt.Printf("\n  Tx Hash: %s", source["tx_hash"])
+		fmt.Printf("\n  Maker: %s", source["maker"])
+		fmt.Printf("\n  Timestamp: %s", source["ts"])
+		fmt.Printf("\n  Platform: %v", int(source["platform"].(float64))) // 注意类型转换
+	}
+	fmt.Println("\n--------------------------------------------------")
 }

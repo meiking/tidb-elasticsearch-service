@@ -6,12 +6,20 @@ import (
 	"strings"
 )
 
-// SearchRequest represents an Elasticsearch search request body
+// SearchRequest represents Elasticsearch-style search request, including TiDB credentials and dbname
 type SearchRequest struct {
-	Query *QueryDSL  `json:"query,omitempty"`
-	From  int        `json:"from,omitempty"`
-	Size  int        `json:"size,omitempty"`
-	Sort  []SortItem `json:"sort,omitempty"`
+	Query          *QueryDSL  `json:"query,omitempty"`
+	Sort           []SortItem `json:"sort,omitempty"`
+	From           int        `json:"from,omitempty"`
+	Size           int        `json:"size,omitempty"`
+	Username       string     `json:"username"`        // TiDB username (from client request)
+	Password       string     `json:"password"`        // TiDB password (from client request)
+	ProjectRouting string     `json:"project_routing"` // TiDB database name (replaces config dbname)
+}
+
+func (s *SearchRequest) String() string {
+	data, _ := json.Marshal(s)
+	return string(data)
 }
 
 // QueryDSL represents the query part of an Elasticsearch request
@@ -28,7 +36,6 @@ type RangeQuery struct {
 	Gt  interface{} `json:"gt,omitempty"`  // Greater than
 	Lte interface{} `json:"lte,omitempty"` // Less than or equal to
 	Lt  interface{} `json:"lt,omitempty"`  // Less than
-	// Note: Elasticsearch's `format` field is not supported here (TiDB handles date formatting via DSN/column type)
 }
 
 // BoolQuery represents an Elasticsearch boolean query
@@ -88,9 +95,9 @@ func (t *TermQuery) UnmarshalJSON(data []byte) error {
 
 // SortItem represents a single sort condition (parses both formats)
 type SortItem struct {
-	Field string              `json:"-"`     // Field name (extracted during unmarshalling)
+	Field string              `json:"field"` // Field name (extracted during unmarshalling)
 	Order string              `json:"order"` // Sort direction ("asc" or "desc")
-	Items map[string]SortItem `json:"-"`     // For parsing complex sort formats
+	Items map[string]SortItem `json:"items"` // For parsing complex sort formats
 }
 
 // UnmarshalJSON customizes parsing for Elasticsearch sort formats
@@ -143,6 +150,11 @@ type SearchResponse struct {
 	Shards   ShardsInfo  `json:"_shards"`
 }
 
+func (s *SearchResponse) String() string {
+	data, _ := json.Marshal(s)
+	return string(data)
+}
+
 type ShardsInfo struct {
 	Total      int `json:"total"`
 	Successful int `json:"successful"`
@@ -159,7 +171,7 @@ type HitsWrapper struct {
 
 // TotalHits represents the total number of hits
 type TotalHits struct {
-	Value    int    `json:"value"`
+	Value    int64  `json:"value"`
 	Relation string `json:"relation"`
 }
 
@@ -173,7 +185,8 @@ type Hit struct {
 	InnerHits map[string]interface{} `json:"inner_hits,omitempty"`
 }
 
-// CountResponse represents an Elasticsearch count response
+// CountResponse represents count response
 type CountResponse struct {
-	Count int `json:"count"`
+	Count int64 `json:"count"` // Total matching documents
+	Took  int   `json:"took"`  // Time taken in milliseconds
 }

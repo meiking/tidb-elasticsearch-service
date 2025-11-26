@@ -1,15 +1,22 @@
 package service
 
 import (
-	"github.com/meiking/tidb-elaticsearch-service/pkg/es"
+	"context"
+	"database/sql"
+
+	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
 )
 
 // SearchService defines the interface for search operations
 type SearchService interface {
-	Search(index string, req es.SearchRequest) (*es.SearchResponse, error)
+	Search(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (*es.SearchResponse, error)
 }
 
 // CountService defines the interface for count operations
 type CountService interface {
-	Count(index string, req es.SearchRequest) (*es.CountResponse, error)
+	// Count returns the number of matching documents for the given query
+	// db: TiDB client from cache (per user+password+dbname)
+	// index: Target table name
+	// req: Count request with query and credentials
+	Count(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (int64, error)
 }
