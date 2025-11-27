@@ -11,32 +11,63 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// Metrics holds simple atomic counters for request statistics
+// Prometheus metrics definition
+var (
+	// apiRequestTotal: Total requests per (method + path)
+	apiRequestTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "tidb_es_api_requests_total",
+			Help: "Total number of API requests by method and path",
+		},
+		[]string{"method", "path"},
+	)
+
+	// apiResponseDuration: Response time per (method + path) (unit: seconds)
+	apiResponseDuration = promauto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "tidb_es_api_response_duration_seconds",
+			Help:    "API response duration in seconds by method and path",
+			Buckets: prometheus.ExponentialBuckets(0.001, 2, 15), // 1ms ~ 8s
+		},
+		[]string{"method", "path"},
+	)
+
+	// apiResponseStatusTotal: Response status codes per (method + path + status)
+	apiResponseStatusTotal = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "tidb_es_api_response_status_total",
+			Help: "Total number of API responses by method, path and status code",
+		},
+		[]string{"method", "path", "status_code"},
+	)
+)
+
+// Legacy atomic metrics (complementary to Prometheus)
 var Metrics = struct {
-	TotalRequests   atomic.Int64 // Total incoming requests
-	SuccessRequests atomic.Int64 // 2xx status codes
-	ClientErrors    atomic.Int64 // 4xx status codes
-	ServerErrors    atomic.Int64 // 5xx status codes
+	TotalRequests   atomic.Int64
+	SuccessRequests atomic.Int64
+	ClientErrors    atomic.Int64
+	ServerErrors    atomic.Int64
 }{}
 
-// logger is a global logger with timestamp prefix
 var logger = log.New(os.Stdout, "[HTTP] ", log.LstdFlags|log.Lmicroseconds)
 
-// Context key for trace-id (avoid collision with other context values)
 type contextKey string
 
 const TraceIDKey contextKey = "trace-id"
 
-// ResponseRecorder wraps http.ResponseWriter to capture status code and body size
+// ResponseRecorder wraps http.ResponseWriter to capture status code/body size
 type ResponseRecorder struct {
 	http.ResponseWriter
 	statusCode int
 	bodySize   int
 }
 
-// NewResponseRecorder creates a new ResponseRecorder
 func NewResponseRecorder(w http.ResponseWriter) *ResponseRecorder {
 	return &ResponseRecorder{
 		ResponseWriter: w,
@@ -44,83 +75,76 @@ func NewResponseRecorder(w http.ResponseWriter) *ResponseRecorder {
 	}
 }
 
-// WriteHeader captures the status code
 func (rr *ResponseRecorder) WriteHeader(code int) {
 	rr.statusCode = code
 	rr.ResponseWriter.WriteHeader(code)
 }
 
-// Write captures the response body size
 func (rr *ResponseRecorder) Write(b []byte) (int, error) {
 	size, err := rr.ResponseWriter.Write(b)
 	rr.bodySize += size
 	return size, err
 }
 
-// UnifiedMiddleware is a single middleware for header setting, logging, metrics, panic recovery, and trace-id
+// UnifiedMiddleware: All-in-one middleware (logging + metrics + trace-id + recovery)
 func UnifiedMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// ------------------------------
-			// Pre-request logic
-			// ------------------------------
+			// Pre-request: Init trace-id, metrics labels, start time
 			startTime := time.Now()
-			traceID := uuid.NewString() // Generate unique trace-id for tracing
+			traceID := uuid.NewString()
 			rr := NewResponseRecorder(w)
 
-			// Set common headers (include trace-id)
+			// Get route template (e.g., "/{index}/_search") instead of raw path
+			path := "unknown"
+			if route := mux.CurrentRoute(r); route != nil {
+				if tmpl, err := route.GetPathTemplate(); err == nil {
+					path = tmpl
+				}
+			}
+			method := r.Method
+
+			// Set response headers
 			rr.Header().Set("Content-Type", "application/json; charset=utf-8")
-			rr.Header().Set("X-Trace-ID", traceID) // Expose trace-id in response header
+			rr.Header().Set("X-Trace-ID", traceID)
 			rr.Header().Set("X-Server-Timestamp", strconv.FormatInt(time.Now().Unix(), 10))
 			rr.Header().Set("Access-Control-Allow-Origin", "*")
 			rr.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 			rr.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 
-			// Log incoming request with trace-id
-			logger.Printf(
-				"[TRACE-ID: %s] REQUEST | Method: %s | Path: %s | RemoteAddr: %s | UserAgent: %s",
-				traceID,
-				r.Method,
-				r.URL.Path,
-				r.RemoteAddr,
-				r.UserAgent(),
-			)
-
-			// Increment metrics
+			// Log request + increment total requests metric
+			logger.Printf("[TRACE-ID: %s] REQUEST | Method: %s | Path: %s | RemoteAddr: %s", traceID, method, path, r.RemoteAddr)
+			apiRequestTotal.WithLabelValues(method, path).Inc()
 			Metrics.TotalRequests.Add(1)
 
-			// Add trace-id to context (pass to handlers/services/converters)
+			// Add trace-id to context
 			ctx := context.WithValue(r.Context(), TraceIDKey, traceID)
 			r = r.WithContext(ctx)
 
-			// Panic recovery with trace-id
+			// Panic recovery
 			defer func() {
 				if err := recover(); err != nil {
 					rr.statusCode = http.StatusInternalServerError
 					rr.WriteHeader(http.StatusInternalServerError)
-					_, _ = rr.Write([]byte(`{"error": "internal server error (panic recovered)", "trace-id": "` + traceID + `"}`))
-					logger.Printf(
-						"[TRACE-ID: %s] PANIC | Method: %s | Path: %s | Error: %v",
-						traceID,
-						r.Method,
-						r.URL.Path,
-						err,
-					)
+					_, _ = rr.Write([]byte(`{"error": "internal server error", "trace-id": "` + traceID + `"}`))
+					logger.Printf("[TRACE-ID: %s] PANIC | Method: %s | Path: %s | Error: %v", traceID, method, path, err)
+					apiResponseStatusTotal.WithLabelValues(method, path, strconv.Itoa(rr.statusCode)).Inc()
 					Metrics.ServerErrors.Add(1)
 				}
 			}()
 
-			// ------------------------------
-			// Execute next handler
-			// ------------------------------
+			// Execute handler
 			next.ServeHTTP(rr, r)
 
-			// ------------------------------
-			// Post-request logic
-			// ------------------------------
-			duration := time.Since(startTime)
+			// Post-request: Update duration + status metrics
+			duration := time.Since(startTime).Seconds()
+			statusCode := strconv.Itoa(rr.statusCode)
 
-			// Update metrics based on status code
+			// Update Prometheus metrics
+			apiResponseDuration.WithLabelValues(method, path).Observe(duration)
+			apiResponseStatusTotal.WithLabelValues(method, path, statusCode).Inc()
+
+			// Update legacy metrics
 			switch {
 			case rr.statusCode >= 200 && rr.statusCode < 300:
 				Metrics.SuccessRequests.Add(1)
@@ -130,21 +154,14 @@ func UnifiedMiddleware() func(http.Handler) http.Handler {
 				Metrics.ServerErrors.Add(1)
 			}
 
-			// Log response with trace-id
-			logger.Printf(
-				"[TRACE-ID: %s] RESPONSE | Method: %s | Path: %s | Status: %d | BodySize: %d | Duration: %s",
-				traceID,
-				r.Method,
-				r.URL.Path,
-				rr.statusCode,
-				rr.bodySize,
-				duration,
-			)
+			// Log response
+			logger.Printf("[TRACE-ID: %s] RESPONSE | Method: %s | Path: %s | Status: %d | Duration: %.3fs | BodySize: %d",
+				traceID, method, path, rr.statusCode, duration, rr.bodySize)
 		})
 	}
 }
 
-// GetTraceID retrieves trace-id from context (reusable utility)
+// GetTraceID: Retrieve trace-id from context
 func GetTraceID(ctx context.Context) string {
 	if traceID, ok := ctx.Value(TraceIDKey).(string); ok {
 		return traceID
