@@ -11,41 +11,43 @@ import (
 	"github.com/meiking/tidb-elasticsearch-service/pkg/repository"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/service/impl"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/utils"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
-	// 1. Load configuration
+	// Load config
 	cfg := config.Load()
 	log.Printf("Configuration loaded successfully")
 
-	// 2. Initialize utility (loads cache salt)
+	// Init utils
 	utils.InitUtils(cfg)
-	log.Printf("Utility initialized successfully (cache salt configured)")
+	log.Printf("Utility initialized successfully")
 
-	// 3. Initialize TiDB client cache
+	// Init TiDB cache
 	repository.InitTiDBCache(cfg)
 	log.Printf("TiDB cache initialized successfully")
 
-	// 4. Initialize services and handlers
+	// Init services/handlers
 	searchService := impl.NewSearchService(cfg)
 	searchHandler := handler.NewSearchHandler(searchService)
 
 	countService := impl.NewCountService(cfg)
 	countHandler := handler.NewCountHandler(countService)
 
-	// 5. Configure router and apply middleware
+	// Router config
 	r := mux.NewRouter()
 
-	// Apply unified middleware to ALL routes (order matters: middleware runs first)
+	// Expose Prometheus metrics endpoint (without middleware)
+	r.Handle("/metrics", promhttp.Handler()).Methods("GET")
+	log.Printf("Prometheus metrics endpoint exposed at /metrics")
+
+	// Apply middleware to business routes
 	r.Use(middleware.UnifiedMiddleware())
+	r.Handle("/{index}/_search", searchHandler).Methods("POST", "OPTIONS")
+	r.Handle("/{index}/_count", countHandler).Methods("POST", "OPTIONS")
 
-	// Register routes (will be wrapped by middleware)
-	r.Handle("/{index}/_search", searchHandler).Methods("POST", "GET", "OPTIONS") // Add OPTIONS for CORS preflight
-	r.Handle("/{index}/_count", countHandler).Methods("POST", "GET", "OPTIONS")
-
-	// 6. Start HTTP server
+	// Start server
 	log.Printf("Server starting on port %s", cfg.HTTP.Port)
-	log.Printf("Middleware enabled: request logging, metrics, header setting, panic recovery")
 	if err := http.ListenAndServe(cfg.HTTP.Port, r); err != nil {
 		log.Fatalf("Server failed to start: %v", err)
 	}
