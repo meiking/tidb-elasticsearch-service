@@ -26,13 +26,11 @@ func GenerateCacheKey(username, password, dbname string) (string, error) {
 		return "", errors.New("utils not initialized or cache salt missing")
 	}
 
-	// Use unique separator to avoid collision
 	data := fmt.Sprintf("%s|||%s|||%s|||%s", globalCfg.Cache.Salt, username, password, dbname)
 
 	// SHA256 hash (irreversible, fixed-length)
 	hash := sha256.Sum256([]byte(data))
 
-	// Convert hash to hex string (easy to use as cache key)
 	return hex.EncodeToString(hash[:]), nil
 }
 
