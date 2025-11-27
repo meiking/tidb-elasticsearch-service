@@ -13,15 +13,12 @@ import (
 
 // CountServiceImpl implements the CountService interface
 type CountServiceImpl struct {
-	allowedFields map[string][]string // Field whitelist (table -> allowed columns)
 }
 
 // NewCountService creates a new CountServiceImpl instance
 func NewCountService(cfg *config.Config) service.CountService {
-	// Initialize field whitelist (load from config for production use)
-	allowedFields := make(map[string][]string)
 	// Example: allowedFields["transaction_data"] = []string{"ts", "platform", "token0_address", "no_anchor", ...}
-	return &CountServiceImpl{allowedFields: allowedFields}
+	return &CountServiceImpl{}
 }
 
 // Count executes the count query and returns the number of matching documents

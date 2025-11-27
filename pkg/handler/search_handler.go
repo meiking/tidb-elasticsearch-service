@@ -46,12 +46,11 @@ func (h *SearchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.Body.Close()
-	log.Printf("[TRACE-ID: %s] Search Request with url: %v, headers: %v, body: %s", traceID, r.RequestURI, r.Header, &req)
 
 	// 3. Extract dbname from ProjectRouting (required)
 	dbname := r.URL.Query().Get("project_routing")
 	if dbname == "" {
-		log.Printf("[TRACE-ID: %s] Bad request | %v", traceID, err)
+		log.Printf("[TRACE-ID: %s] Bad request, not found dbname: %v", traceID, err)
 		http.Error(w, `{"error": "missing required field: project_routing (dbname)"}`, http.StatusBadRequest)
 		return
 	}

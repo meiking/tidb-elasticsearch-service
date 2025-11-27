@@ -12,26 +12,26 @@ import (
 )
 
 func main() {
-	// 1. 配置 Elasticsearch 客户端
+	// 1. Configure Elasticsearch client
 	cfg := elasticsearch.Config{
 		Addresses: []string{
 			"http://localhost:8080",
 		},
-		Username: "abc.root",
-		Password: "xxxx",
+		Username: "abc.root", // replace with your TiDB ES service username
+		Password: "xxxx",     // replace with your TiDB ES service password
 	}
 
-	// 创建客户端
+	// Create client
 	es, err := elasticsearch.NewClient(cfg)
 	if err != nil {
 		log.Fatalf("Error creating the client: %s", err)
 	}
 
-	// 定义要查询的索引名称
+	// Define the index name to query
 	tableName := "transaction_data"
 	dbName := "test"
 
-	// 2. 定义你的搜索查询
+	// 2. Define your search query
 	searchQuery := map[string]interface{}{
 		"query": map[string]interface{}{
 			"bool": map[string]interface{}{
@@ -95,7 +95,7 @@ func main() {
 		"size": 10,
 	}
 
-	// 将查询条件编码为 JSON
+	// Encode query condition to JSON
 	queryJSON, err := json.Marshal(searchQuery)
 	if err != nil {
 		log.Fatalf("Error marshaling query to JSON: %s", err)
@@ -106,38 +106,38 @@ func main() {
 	fmt.Println(string(queryJSON))
 	fmt.Println("--------------------------------------------------")
 
-	// 3. 执行搜索请求
+	// 3. Execute search request
 	searchReq := esapi.SearchRequest{
-		Index:          []string{tableName}, // 指定要查询的索引
+		Index:          []string{tableName}, // Specify the index to query
 		Body:           bytes.NewReader(queryJSON),
-		ProjectRouting: dbName,
+		ProjectRouting: dbName, // Required: specify TiDB database name
 	}
 
-	// 发送请求
+	// Send request
 	resp, err := searchReq.Do(context.Background(), es)
 	if err != nil {
 		log.Fatalf("Error getting search response: %s", err)
 	}
-	defer resp.Body.Close() // 确保响应体被关闭
+	defer resp.Body.Close() // Ensure response body is closed
 
-	// 检查响应是否有错误
+	// Check if response has errors
 	if resp.IsError() {
 		var e map[string]interface{}
 		if err := json.NewDecoder(resp.Body).Decode(&e); err != nil {
 			log.Fatalf("Error parsing the error response body: %s", err)
 		} else {
-			// 打印详细的错误信息
+			// Print detailed error information
 			log.Fatalf("Search request failed: %s", resp.String())
 		}
 	}
 
-	// 4. 解析并打印搜索结果
+	// 4. Parse and print search results
 	var result map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		log.Fatalf("Error parsing the search response body: %s", err)
 	}
 
-	// 打印格式化后的完整响应体
+	// Print formatted complete response body
 	fmt.Println("Received search response:")
 	prettyJSON, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -145,13 +145,13 @@ func main() {
 	}
 	fmt.Println(string(prettyJSON))
 
-	// 5. (可选) 提取并打印关键信息
+	// 5. (Optional) Extract and print key information
 	fmt.Println("\n--------------------------------------------------")
-	// 提取总命中数
+	// Extract total hits
 	totalHits := result["hits"].(map[string]interface{})["total"].(map[string]interface{})["value"].(float64)
 	fmt.Printf("Total matching documents found: %d\n", int(totalHits))
 
-	// 遍历并打印每个命中的文档
+	// Iterate and print each hit document
 	fmt.Println("Detailed hits:")
 	for i, hit := range result["hits"].(map[string]interface{})["hits"].([]interface{}) {
 		hitMap := hit.(map[string]interface{})
@@ -162,7 +162,7 @@ func main() {
 		fmt.Printf("\n  Tx Hash: %s", source["tx_hash"])
 		fmt.Printf("\n  Maker: %s", source["maker"])
 		fmt.Printf("\n  Timestamp: %s", source["ts"])
-		fmt.Printf("\n  Platform: %v", int(source["platform"].(float64))) // 注意类型转换
+		fmt.Printf("\n  Platform: %v", int(source["platform"].(float64))) // Note type conversion
 	}
 	fmt.Println("\n--------------------------------------------------")
 }

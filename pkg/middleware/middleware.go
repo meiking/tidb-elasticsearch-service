@@ -109,11 +109,11 @@ func UnifiedMiddleware() func(http.Handler) http.Handler {
 			rr.Header().Set("X-Trace-ID", traceID)
 			rr.Header().Set("X-Server-Timestamp", strconv.FormatInt(time.Now().Unix(), 10))
 			rr.Header().Set("Access-Control-Allow-Origin", "*")
-			rr.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+			rr.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET")
 			rr.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 
 			// Log request + increment total requests metric
-			logger.Printf("[TRACE-ID: %s] REQUEST | Method: %s | Path: %s | RemoteAddr: %s", traceID, method, path, r.RemoteAddr)
+			logger.Printf("[TRACE-ID: %s] REQUEST | Method: %s | Path: %s ? %s | RemoteAddr: %s", traceID, method, path, r.RequestURI, r.RemoteAddr)
 			apiRequestTotal.WithLabelValues(method, path).Inc()
 			Metrics.TotalRequests.Add(1)
 
