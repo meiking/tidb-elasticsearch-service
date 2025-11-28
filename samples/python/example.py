@@ -12,7 +12,7 @@ class TidbEsClient:
         self.USERNAME = "abc.root"                     # TiDB username
         self.PASSWORD = "xxxx"       # TiDB password
         self.DATABASE_NAME = "test"             # project_routing (TiDB database name)
-        self.TABLE_NAME = "transaction_data"       # index (TiDB table name)
+        self.TABLE_NAME = self.DATABASE_NAME + ".transaction_data"       # index (TiDB table name)
         
         # Initialize Elasticsearch client (compatible with Basic Auth)
         self.es_client = self._create_es_client()
