@@ -3,6 +3,7 @@ package es
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -47,6 +48,46 @@ type BoolQuery struct {
 	MinimumShouldMatch int        `json:"minimum_should_match,omitempty"` // Min should clauses to match (default: 1)
 }
 
+// UnmarshalJSON handles both simple ("field": "query") and standard ("field": {"query": "query"}) formats
+func (m *BoolQuery) UnmarshalJSON(data []byte) error {
+	// Case 1: Simple format (direct string value)
+	var simpleQuery struct {
+		Must               []QueryDSL  `json:"must,omitempty"`
+		Should             []QueryDSL  `json:"should,omitempty"`
+		MustNot            []QueryDSL  `json:"must_not,omitempty"`
+		Filter             []QueryDSL  `json:"filter,omitempty"`
+		MinimumShouldMatch interface{} `json:"minimum_should_match,omitempty"`
+	}
+	if err := json.Unmarshal(data, &simpleQuery); err != nil {
+		return errors.Join(errors.New("can not Unmarshal to BoolQuery:"+string(data)), err)
+	}
+
+	m.Must = simpleQuery.Must
+	m.Should = simpleQuery.Should
+	m.MustNot = simpleQuery.MustNot
+	m.Filter = simpleQuery.Filter
+	m.MinimumShouldMatch = 1
+
+	// Handle MinimumShouldMatch which can be string or int
+	if simpleQuery.MinimumShouldMatch == nil {
+		return nil
+	}
+
+	if minStr, ok := simpleQuery.MinimumShouldMatch.(string); ok {
+		num, err := strconv.ParseInt(minStr, 10, 64)
+		if err != nil {
+			return nil
+		}
+		m.MinimumShouldMatch = int(num)
+	}
+
+	if minInt, ok := simpleQuery.MinimumShouldMatch.(float64); ok {
+		m.MinimumShouldMatch = int(minInt)
+	}
+
+	return nil
+}
+
 // MatchQuery represents an Elasticsearch match query
 type MatchQuery struct {
 	Query interface{} `json:"query"`
@@ -77,19 +118,17 @@ type TermQuery struct {
 
 // UnmarshalJSON handles both simple ("field": "value") and standard ("field": {"value": "value"}) formats
 func (t *TermQuery) UnmarshalJSON(data []byte) error {
-	// Case 1: Simple format (direct string value)
 	var simpleValue interface{}
 	if err := json.Unmarshal(data, &simpleValue); err == nil {
 		t.Value = simpleValue
-		return nil
 	}
 
-	// Case 2: Standard format (object with "value" field)
-	var standardValue TermQuery
-	if err := json.Unmarshal(data, &standardValue); err != nil {
-		return errors.Join(errors.New("invalid term query format"), err)
+	if mapVal, ok := simpleValue.(map[string]interface{}); ok {
+		if val, exists := mapVal["value"]; exists {
+			t.Value = val
+		}
 	}
-	t.Value = standardValue.Value
+
 	return nil
 }
 
