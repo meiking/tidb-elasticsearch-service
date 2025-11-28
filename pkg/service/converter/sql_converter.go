@@ -11,6 +11,7 @@ import (
 
 	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/middleware"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/utils"
 )
 
 // ConvertSearchToSQL converts an Elasticsearch search request to TiDB SQL
@@ -39,7 +40,7 @@ func ConvertSearchToSQL(ctx context.Context, index string, req es.SearchRequest)
 	}
 
 	sql += buildLimitOffsetClause(req.From, req.Size)
-	log.Printf("[TRACE-ID: %s] Successfully generated search SQL | Data SQL: %s | Args: %v", traceID, sql, args)
+	log.Printf("[TRACE-ID: %s] Successfully generated search SQL | Data SQL: %s | Args: %v", traceID, sql, utils.JsonString(args))
 
 	return sql, args, nil
 }
@@ -60,7 +61,7 @@ func ConvertCountToSQL(ctx context.Context, index string, req es.SearchRequest) 
 	if whereClause != "" {
 		sql += " WHERE " + whereClause
 	}
-	log.Printf("[TRACE-ID: %s] Successfully generated count SQL | SQL: %s | Args: %v", traceID, sql, args)
+	log.Printf("[TRACE-ID: %s] Successfully generated count SQL | SQL: %s | Args: %v", traceID, sql, utils.JsonString(args))
 
 	return sql, args, nil
 }
