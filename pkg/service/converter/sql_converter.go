@@ -15,9 +15,12 @@ import (
 )
 
 // ConvertSearchToSQL converts an Elasticsearch search request to TiDB SQL
-func ConvertSearchToSQL(ctx context.Context, index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+func ConvertSearchToSQL(ctx context.Context, index string, useIndex *string, req es.SearchRequest) (sql string, args []interface{}, err error) {
 	traceID := middleware.GetTraceID(ctx)
 	sql = fmt.Sprintf("SELECT * FROM `%s`", index)
+	if useIndex != nil && *useIndex != "" {
+		sql = fmt.Sprintf("%s USE INDEX(`%s`)", sql, *useIndex)
+	}
 	var whereClause string
 
 	if req.Query != nil {
@@ -46,9 +49,12 @@ func ConvertSearchToSQL(ctx context.Context, index string, req es.SearchRequest)
 }
 
 // ConvertCountToSQL converts an Elasticsearch count request to TiDB SQL
-func ConvertCountToSQL(ctx context.Context, index string, req es.SearchRequest) (sql string, args []interface{}, err error) {
+func ConvertCountToSQL(ctx context.Context, index string, useIndex *string, req es.SearchRequest) (sql string, args []interface{}, err error) {
 	traceID := middleware.GetTraceID(ctx)
 	sql = fmt.Sprintf("SELECT COUNT(*) FROM `%s`", index)
+	if useIndex != nil && *useIndex != "" {
+		sql = fmt.Sprintf("%s USE INDEX(`%s`)", sql, *useIndex)
+	}
 	var whereClause string
 
 	if req.Query != nil {

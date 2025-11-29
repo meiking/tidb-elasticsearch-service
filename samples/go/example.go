@@ -28,7 +28,7 @@ func main() {
 	}
 
 	// Define the index name to query, e.g., "test.transaction_data" DATABASE.TABLE
-	tableName := "test.transaction_data"
+	tableName := "test.transaction_data.token0_address"
 
 	// 2. Define your search query
 	searchQuery := map[string]interface{}{

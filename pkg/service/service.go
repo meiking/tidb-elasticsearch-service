@@ -9,7 +9,7 @@ import (
 
 // SearchService defines the interface for search operations
 type SearchService interface {
-	Search(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (*es.SearchResponse, error)
+	Search(ctx context.Context, db *sql.DB, index string, useIndex *string, req es.SearchRequest) (*es.SearchResponse, error)
 }
 
 // CountService defines the interface for count operations
@@ -18,5 +18,5 @@ type CountService interface {
 	// db: TiDB client from cache (per user+password+dbname)
 	// index: Target table name
 	// req: Count request with query and credentials
-	Count(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (int64, error)
+	Count(ctx context.Context, db *sql.DB, index string, useIndex *string, req es.SearchRequest) (int64, error)
 }

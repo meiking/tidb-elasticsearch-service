@@ -41,6 +41,13 @@ func main() {
 	r.Handle("/metrics", promhttp.Handler()).Methods("GET")
 	log.Printf("Prometheus metrics endpoint exposed at /metrics")
 
+	// Health check endpoint
+	r.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("OK"))
+	}).Methods("GET")
+	log.Printf("Health check endpoint exposed at /healthz")
+
 	// Apply middleware to business routes
 	r.Use(middleware.UnifiedMiddleware())
 	r.Handle("/{index}/_search", searchHandler).Methods("POST", "OPTIONS")

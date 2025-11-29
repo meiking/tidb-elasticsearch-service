@@ -32,6 +32,7 @@ public class Search {
   static String PASSWORD = "xxxx";
   static String SERVER_URL = "http://localhost:8080";
   static String DB_TABLE = "test.transaction_data";
+  //static String DB_TABLE = "test.transaction_data.index_name"; // index_name is optional
 
   public static void main(String[] args) throws Exception {
     ElasticsearchClient esClient = ElasticsearchClient.of(b -> b

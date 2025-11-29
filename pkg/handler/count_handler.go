@@ -47,8 +47,8 @@ func (h *CountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error": "invalid index encoding"}`, http.StatusBadRequest)
 		return
 	}
-	dbname, table, err := utils.ExtractDBAndTable(index)
-	log.Printf("indexRaw: %v, index: %v, dbname: %v, table: %v", indexRaw, index, dbname, table)
+	dbname, table, useIndex, err := utils.ExtractDBTableIndex(index)
+	log.Printf("indexRaw: %v, index: %v, dbname: %v, table: %v, useIndex: %v", indexRaw, index, dbname, table, useIndex)
 	if err != nil {
 		http.Error(w, `{"error": "invalid index format, expected dbname.table_name"}`, http.StatusBadRequest)
 		return
@@ -72,7 +72,7 @@ func (h *CountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	startTime := time.Now()
 
 	// 7. Execute count via service layer
-	count, err := h.countService.Count(r.Context(), db, table, req)
+	count, err := h.countService.Count(r.Context(), db, table, &useIndex, req)
 	if err != nil {
 		log.Printf("Count service error: %v", err)
 		http.Error(w, `{"error": "failed to process count request"}`, http.StatusInternalServerError)
