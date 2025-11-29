@@ -28,27 +28,24 @@ public class Search {
     public double volume;
   }
 
-  public static void main(String[] args) throws Exception {
-    String serverUrl = "http://localhost:8080";
-    String USERNAME = "abc.root";
-    String PASSWORD = "xxxx";
-    String DB_NAME = "test";
-    String TABLE_NAME = "transaction_data";
+  static String USERNAME = "abc.root";
+  static String PASSWORD = "xxxx";
+  static String SERVER_URL = "http://localhost:8080";
+  static String DB_TABLE = "test.transaction_data";
 
+  public static void main(String[] args) throws Exception {
     ElasticsearchClient esClient = ElasticsearchClient.of(b -> b
-        .host(serverUrl)
+        .host(SERVER_URL)
         .usernameAndPassword(USERNAME, PASSWORD)
         .sslContext(TransportUtils.insecureSSLContext())
         .transportOptions(to -> to
           .addHeader("Accept", "application/json")
           .addHeader("Content-Type", "application/json")
         )
-  //      .projectRouting("test")
     );
 
     SearchResponse<SwapTxSolana> response = esClient.search(s -> s
-        .index(TABLE_NAME)
-        .projectRouting(DB_NAME)
+        .index(DB_TABLE)
         .query(q -> q
           .bool(b -> b 
             .filter(

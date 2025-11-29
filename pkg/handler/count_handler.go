@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/repository"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/service"
+	"github.com/meiking/tidb-elasticsearch-service/pkg/utils"
 )
 
 // CountHandler handles count requests
@@ -38,7 +40,19 @@ func (h *CountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 2. Extract required credentials and dbname from request body
 	username := req.Username
 	password := req.Password
-	dbname := req.ProjectRouting
+
+	indexRaw := mux.Vars(r)["index"]
+	index, err := url.PathUnescape(indexRaw)
+	if err != nil {
+		http.Error(w, `{"error": "invalid index encoding"}`, http.StatusBadRequest)
+		return
+	}
+	dbname, table, err := utils.ExtractDBAndTable(index)
+	log.Printf("indexRaw: %v, index: %v, dbname: %v, table: %v", indexRaw, index, dbname, table)
+	if err != nil {
+		http.Error(w, `{"error": "invalid index format, expected dbname.table_name"}`, http.StatusBadRequest)
+		return
+	}
 
 	// 3. Validate required fields
 	if username == "" || password == "" || dbname == "" {
@@ -54,14 +68,11 @@ func (h *CountHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5. Extract index (table name) from URL path
-	index := mux.Vars(r)["index"]
-
 	// 6. Record start time for "took" metric
 	startTime := time.Now()
 
 	// 7. Execute count via service layer
-	count, err := h.countService.Count(r.Context(), db, index, req)
+	count, err := h.countService.Count(r.Context(), db, table, req)
 	if err != nil {
 		log.Printf("Count service error: %v", err)
 		http.Error(w, `{"error": "failed to process count request"}`, http.StatusInternalServerError)

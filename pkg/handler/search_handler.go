@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 
 	"github.com/gorilla/mux"
 	"github.com/meiking/tidb-elasticsearch-service/pkg/es"
@@ -30,6 +31,20 @@ func (h *SearchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Elastic-Product", "Elasticsearch")
 
+	indexRaw := mux.Vars(r)["index"]
+	index, err := url.PathUnescape(indexRaw)
+	if err != nil {
+		http.Error(w, `{"error": "invalid index encoding"}`, http.StatusBadRequest)
+		return
+	}
+
+	dbname, table, err := utils.ExtractDBAndTable(index)
+	log.Printf("indexRaw: %v, index: %v, dbname: %v, table: %v", indexRaw, index, dbname, table)
+	if err != nil {
+		http.Error(w, `{"error": "invalid index format, expected dbname.table_name"}`, http.StatusBadRequest)
+		return
+	}
+
 	username, password, err := utils.ParseBasicAuth(r)
 	if err != nil {
 		log.Printf("[TRACE-ID: %s] Authentication failed | Error: %v", traceID, err)
@@ -48,7 +63,6 @@ func (h *SearchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	// 3. Extract dbname from ProjectRouting (required)
-	dbname := r.URL.Query().Get("project_routing")
 	if dbname == "" {
 		log.Printf("[TRACE-ID: %s] Bad request, not found dbname: %v", traceID, err)
 		http.Error(w, `{"error": "missing required field: project_routing (dbname)"}`, http.StatusBadRequest)
@@ -63,11 +77,8 @@ func (h *SearchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5. Extract index (table name) from URL path
-	index := mux.Vars(r)["index"]
-
 	// 6. Execute search via service layer
-	response, err := h.searchService.Search(r.Context(), db, index, req)
+	response, err := h.searchService.Search(r.Context(), db, table, req)
 	if err != nil {
 		log.Printf("Search service error: %v", err)
 		http.Error(w, `{"error": "failed to process search request"}`, http.StatusInternalServerError)

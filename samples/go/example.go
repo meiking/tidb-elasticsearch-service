@@ -27,9 +27,8 @@ func main() {
 		log.Fatalf("Error creating the client: %s", err)
 	}
 
-	// Define the index name to query
-	tableName := "transaction_data"
-	dbName := "test"
+	// Define the index name to query, e.g., "test.transaction_data" DATABASE.TABLE
+	tableName := "test.transaction_data"
 
 	// 2. Define your search query
 	searchQuery := map[string]interface{}{
@@ -108,9 +107,8 @@ func main() {
 
 	// 3. Execute search request
 	searchReq := esapi.SearchRequest{
-		Index:          []string{tableName}, // Specify the index to query
-		Body:           bytes.NewReader(queryJSON),
-		ProjectRouting: dbName, // Required: specify TiDB database name
+		Index: []string{tableName}, // Specify the index to query
+		Body:  bytes.NewReader(queryJSON),
 	}
 
 	// Send request
