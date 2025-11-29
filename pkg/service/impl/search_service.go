@@ -23,7 +23,7 @@ func NewSearchService(cfg *config.Config) service.SearchService {
 }
 
 // Search executes the search query using the provided TiDB client
-func (s *SearchServiceImpl) Search(ctx context.Context, db *sql.DB, index string, req es.SearchRequest) (*es.SearchResponse, error) {
+func (s *SearchServiceImpl) Search(ctx context.Context, db *sql.DB, index string, useIndex *string, req es.SearchRequest) (*es.SearchResponse, error) {
 	starting := time.Now()
 
 	// Execute count and rows queries concurrently using errgroup
@@ -34,7 +34,7 @@ func (s *SearchServiceImpl) Search(ctx context.Context, db *sql.DB, index string
 
 	// Count query
 	g.Go(func() error {
-		sqlStr, args, err := converter.ConvertCountToSQL(ctx, index, req)
+		sqlStr, args, err := converter.ConvertCountToSQL(ctx, index, useIndex, req)
 		if err != nil {
 			return errors.Join(errors.New("failed to convert count query to SQL"), err)
 		}
@@ -48,7 +48,7 @@ func (s *SearchServiceImpl) Search(ctx context.Context, db *sql.DB, index string
 
 	// Rows query
 	g.Go(func() error {
-		sql, args, err := converter.ConvertSearchToSQL(ctx, index, req)
+		sql, args, err := converter.ConvertSearchToSQL(ctx, index, useIndex, req)
 		if err != nil {
 			return errors.Join(errors.New("failed to convert query to SQL"), err)
 		}
